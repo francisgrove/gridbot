@@ -53,7 +53,7 @@ class GridProcessor(Node):
 
     _is_tracking_marker: bool = False
     _lost_marker_top_points: bool = False
-    _turning_line_exited: bool = False
+    _was_line_perpendicular: bool = True
     _old_points = None
     _old_gray = None
 
@@ -95,7 +95,7 @@ class GridProcessor(Node):
         self.last_found_direction = None
 
         self.lk_params = dict(
-            winSize=(50, 50),
+            winSize=(self.lk_win_size, self.lk_win_size),
             maxLevel=3,
             criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01),
         )
@@ -217,17 +217,22 @@ class GridProcessor(Node):
         Once the upper corners cross the boundary line at the bottom of the screen, the robot is considered to have "passed" the marker by standing on it.
         """
 
-        y0, _, x0, x1 = self._aruco_roi
-        self._gray_buf[:] = 0
-        self._gray_buf[y0:, x0:x1] = cv2.cvtColor(frame[y0:, x0:x1], cv2.COLOR_BGR2GRAY)
-        gray_crop = self._gray_buf
+        y0, y1, x0, x1 = self._aruco_roi
+
+        # all points are kept in full-frame coordinates; only the ROI crop is processed
+        gray_roi = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+        roi_offset = np.array([x0, y0], dtype=np.float32)
 
         # ==================== TRACKING MODE ====================
         if self._is_tracking_marker:
 
-            new_points, st, _ = cv2.calcOpticalFlowPyrLK(
-                self._old_gray, gray_crop, self._old_points, None, **self.lk_params
-            )
+            redetected = self._detect_markers(gray_roi, roi_offset).get(self.last_found_aruco)
+
+            if redetected is not None:
+                new_points = self._marker_points(redetected)
+                st = np.ones((4, 1), dtype=np.uint8)
+            else:
+                new_points, st = self._track_points_lk(gray_roi, roi_offset)
 
             # Immediately ignore a tracked point if it is below the bottom line
             bottom_line = self.img_h - self.aruco_padding
@@ -299,46 +304,81 @@ class GridProcessor(Node):
                 self._old_points = None
                 return camera_top_points_new, marker_top_points_new, direction
 
-            self._old_gray = gray_crop.copy()
+            self._old_gray = gray_roi
             self._old_points = new_points.reshape(-1, 1, 2).astype(np.float32)
             return camera_top_points_new, marker_top_points_new, direction
 
         # ==================== DETECTING MODE ====================
         else:
 
-            corners, ids, _ = self.detector.detectMarkers(gray_crop)
+            markers = self._detect_markers(gray_roi, roi_offset)
 
-            if ids is None:
+            if not markers:
                 return None, None, None
 
-            markers = {
-                int(id): corners.reshape(4, 2)
-                for id, corners in zip(ids.flatten(), corners)
-            }
-
-            largest_id, largest_corners = sorted(
-                markers.items(), key=lambda item: cv2.contourArea(item[1]), reverse=True
-            )[0]
+            largest_id, largest_corners = max(
+                markers.items(), key=lambda item: cv2.contourArea(item[1])
+            )
 
             self.get_logger().info(
                 f"Found largest marker:\nID={largest_id}\ncorners:\n{np.array(largest_corners,dtype=np.int32)}"
             )
 
-            upper_points = sorted(
-                sorted(largest_corners, key=lambda c: c[1])[:2], key=lambda c: c[0]
-            )
-
-            marker_top_points = largest_corners[:2]
-
             self.last_found_aruco = largest_id
-            self.last_found_direction = self._calculate_aruco_direction(marker_top_points)
-            self._old_gray = gray_crop.copy()
-            self._old_points = np.array(
-                np.append(upper_points, marker_top_points), dtype=np.float32
-            ).reshape(-1, 1, 2)
+            self.last_found_direction = self._calculate_aruco_direction(largest_corners[:2])
+            self._old_gray = gray_roi
+            self._old_points = self._marker_points(largest_corners)
             self._is_tracking_marker = True
             self._lost_marker_top_points = False
             return None, None, None
+
+    def _detect_markers(
+        self, gray_roi: np.ndarray, roi_offset: np.ndarray
+    ) -> dict[int, np.ndarray]:
+        corners, ids, _ = self.detector.detectMarkers(gray_roi)
+
+        if ids is None:
+            return {}
+
+        return {
+            int(i): c.reshape(4, 2) + roi_offset for i, c in zip(ids.flatten(), corners)
+        }
+
+    def _marker_points(self, corners: np.ndarray) -> np.ndarray:
+        """
+        Returns the 4 tracked points (camera-relative upper edge, then marker top edge) as (4, 1, 2) float32.
+        """
+        upper_points = sorted(sorted(corners, key=lambda c: c[1])[:2], key=lambda c: c[0])
+        marker_top_points = corners[:2]
+
+        return np.array(
+            np.append(upper_points, marker_top_points), dtype=np.float32
+        ).reshape(-1, 1, 2)
+
+    def _track_points_lk(
+        self, gray_roi: np.ndarray, roi_offset: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Forward-backward Lucas-Kanade: a point is kept only if tracking it back lands near where it started.
+        """
+        old_points = self._old_points - roi_offset
+
+        new_points, st_fwd, _ = cv2.calcOpticalFlowPyrLK(
+            self._old_gray, gray_roi, old_points, None, **self.lk_params
+        )
+        back_points, st_bwd, _ = cv2.calcOpticalFlowPyrLK(
+            gray_roi, self._old_gray, new_points, None, **self.lk_params
+        )
+
+        fb_error = np.linalg.norm((old_points - back_points).reshape(-1, 2), axis=1)
+
+        st = (
+            (st_fwd.flatten() == 1)
+            & (st_bwd.flatten() == 1)
+            & (fb_error <= self.lk_fb_max_error)
+        )
+
+        return new_points + roi_offset, st.astype(np.uint8).reshape(-1, 1)
 
     def _line_tracking(self, line_bitmask: np.array):
         """
@@ -394,37 +434,32 @@ class GridProcessor(Node):
 
     def _turning_tracking(self, line_bitmask):
         """
-        Checks if a vertical-enough line is visible in the center ROI.
-        Publishes CENTER when the largest contour's bounding box angle
-        exceeds line_turning_min_angle, NONE otherwise.
+        Detects when a perpendicular line appears in the center of the ROI.
+        Only fires on the transition from non-perpendicular to perpendicular,
+        so a robot already facing a line at a right angle won't false-trigger.
         """
 
         y0, y1, x0, x1 = self._center_roi
         roi_slice = line_bitmask[y0:y1, x0:x1]
 
         line_obs = gridbot.LineObservation.NONE
+        is_perpendicular = False
 
         contours = self._get_contours(roi_slice)
         if len(contours) > 0:
-
             max_contour = max(contours, key=cv2.contourArea)
             bx, by, bw, bh = cv2.boundingRect(max_contour)
             roi_w = x1 - x0
             roi_center_x = roi_w // 2
-            fifth_start = 2 * roi_w // 5
-            fifth_end = 3 * roi_w // 5
 
-            in_fifth = bw > 0 and by == 0 and bx < fifth_end and bx + bw > fifth_start
+            if bw > 0 and bx <= roi_center_x <= bx + bw:
+                angle = np.degrees(np.arctan2(bh, bw))
+                is_perpendicular = angle >= self.line_turning_min_angle
 
-            if not in_fifth:
-                self._turning_line_exited = True
+        if is_perpendicular and not self._was_line_perpendicular:
+            line_obs = gridbot.LineObservation.CENTER
 
-            if in_fifth and self._turning_line_exited:
-                if bx <= roi_center_x <= bx + bw:
-                    angle = np.degrees(np.arctan2(bh, bw))
-                    if angle >= self.line_turning_min_angle:
-                        line_obs = gridbot.LineObservation.CENTER
-                        self._turning_line_exited = False
+        self._was_line_perpendicular = is_perpendicular
 
         int_msg = Int8()
         int_msg.data = line_obs.value
@@ -598,7 +633,6 @@ class GridProcessor(Node):
 
         self._color_mask_buf = np.zeros((self.img_h, self.img_w), dtype=np.uint8)
         self._line_mask_buf = np.zeros((self.img_h, self.img_w, 3), dtype=np.uint8)
-        self._gray_buf = np.zeros((self.img_h, self.img_w), dtype=np.uint8)
 
         self._color_roi_y_start = y_top
 
@@ -767,7 +801,7 @@ class GridProcessor(Node):
         # Topics
         self.camera_topic = p(
             "camera_topic",
-            "camera/image_raw",
+            "camera/image_input",
             "Topic used to receive camera images.",
         )
         self.line_offset_topic = p(
@@ -840,6 +874,18 @@ class GridProcessor(Node):
             "aruco_padding",
             5,
             'Offset from the bottom of the frame where the node will count a found ArUco code as "Passed by".',
+        )
+        self.lk_win_size = p(
+            "lk_win_size",
+            21,
+            "Window size (px) of the optical flow used when the tracked ArUco marker can't be re-detected.",
+            min_value=3,
+        )
+        self.lk_fb_max_error = p(
+            "lk_fb_max_error",
+            2.0,
+            "Max forward-backward optical flow error (px) for a tracked ArUco corner to be kept.",
+            min_value=0.0,
         )
 
         # Line tracking

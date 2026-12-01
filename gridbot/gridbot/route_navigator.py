@@ -79,6 +79,7 @@ class RouteNavigator(Node):
         self.clear_route = False
         self.aruco_reached = False
         self.center_found = False
+        self._logged_turn_dir = None
 
         self._dims_pending = False
         self._dims_timer = self.create_timer(1.0, self.request_dims)
@@ -170,6 +171,7 @@ class RouteNavigator(Node):
 
         self.robot_route = []
         self.curr_state = gridbot.RobotState.IDLE
+        self.clear_route = False
 
         self.route_request = GenerateRoute.Request()
         self.route_request.user_nodes = nodes
@@ -183,6 +185,11 @@ class RouteNavigator(Node):
             result = future.result()
 
             self.robot_route = result.route
+
+            if not self.robot_route:
+                self.get_logger().warn(
+                    f"Received empty route (current position: {self.curr_pos})."
+                )
 
             msg = StampedRoute()
             msg.stamp = self.get_clock().now().to_msg()
@@ -199,6 +206,9 @@ class RouteNavigator(Node):
         self.get_logger().info(f"Received user command:\n{msg.data}")
 
         if msg.data == "STOP":
+            if not self.robot_route:
+                self.get_logger().info("No active route to stop.")
+                return
             self.get_logger().info(f"Stopping robot at first available pause.")
             self.clear_route = True
             return
@@ -230,9 +240,19 @@ class RouteNavigator(Node):
 
         expected_node = self.robot_route[0].name
 
+        node_name = gridbot.aruco_to_node(msg_id, self.graph_height)
+        dir_enum = gridbot.ArucoDirection(msg_dir)
+
+        if self.curr_pos != node_name:
+            self.curr_pos = node_name
+        if self.curr_dir != dir_enum:
+            self.curr_dir = dir_enum
+
         if received_node != expected_node:
 
-            self.get_logger().info(f"Expected {expected_node}, but received {received_node}")
+            self.get_logger().info(
+                f"Expected {expected_node}, but received {received_node}"
+            )
 
             # obtain all nodes that have priority (were specified by the user)
             priority_nodes = [received_node] + [
@@ -242,14 +262,6 @@ class RouteNavigator(Node):
             self.request_route(nodes=priority_nodes, looking_dir=self.curr_dir)
             return
 
-        node_name = gridbot.aruco_to_node(msg_id, self.graph_height)
-        dir_enum = gridbot.ArucoDirection(msg_dir)
-
-        if self.curr_pos != node_name:
-            self.curr_pos = node_name
-        if self.curr_dir != dir_enum:
-            self.curr_dir = dir_enum
-
         self.aruco_reached = True
         return
 
@@ -258,25 +270,10 @@ class RouteNavigator(Node):
         if self.curr_state != gridbot.RobotState.TURNING:
             return
 
-        line_obs = gridbot.LineObservation(msg.data)
-
-        if self.last_line_obs is None:
-            self.last_line_obs = line_obs
-            return
-        elif self.last_line_obs == line_obs:
-            return
-
-        self.get_logger().info(f"Road line in center: {line_obs}")
-
-        was_center = self.last_line_obs is gridbot.LineObservation.CENTER
-        is_center = line_obs is gridbot.LineObservation.CENTER
-
-        if was_center and not is_center:
-            self.center_found = False
-        if not was_center and is_center:
+        # grid_processor publishes CENTER as a single-frame pulse on the transition
+        if gridbot.LineObservation(msg.data) is gridbot.LineObservation.CENTER:
+            self.get_logger().info("Road line in center.")
             self.center_found = True
-
-        self.last_line_obs = line_obs
 
     # =================== PUBLISHER CALLBACK ===================
 
@@ -301,7 +298,12 @@ class RouteNavigator(Node):
                 else None
             )
 
-            if next_node is None or next_dir is None:
+            if next_dir is None:
+                self.get_logger().warn(
+                    f"Node {next_node.name} has no directions, dropping it."
+                )
+                self.robot_route.pop(0)
+                self.twist_pub.publish(twist_msg)
                 return
 
             match next_dir:
@@ -319,10 +321,13 @@ class RouteNavigator(Node):
                 self.aruco_reached = False
             elif next_state == gridbot.RobotState.TURNING:
                 self.center_found = False
-                self.last_line_obs = None
+                self._logged_turn_dir = None
             self.curr_state = next_state
             self.get_logger().info(
                 f"Robot state set to: {self.curr_state.name.capitalize()}"
+            )
+            self.get_logger().info(
+                f"Current robot position: {self.curr_pos} at {self.curr_dir}"
             )
 
         match self.curr_state:
@@ -347,6 +352,17 @@ class RouteNavigator(Node):
                 )
 
                 twist_msg.angular.z = float(self.angular_vel * turn_dir)
+
+                if turn_dir != self._logged_turn_dir:
+                    self._logged_turn_dir = turn_dir
+                    side = {
+                        -1: "RIGHT (clockwise)",
+                        1: "LEFT (counter-clockwise)",
+                    }.get(turn_dir, "NOWHERE")
+                    self.get_logger().info(
+                        f"Rotating {side}: planned {next_dir.name} towards {self.robot_route[0].name}, "
+                        f"at {self.curr_pos} facing {self.curr_dir.name}, angular.z={twist_msg.angular.z:+.2f}"
+                    )
 
                 if self.center_found:
                     self.get_logger().info(f"Line centered")

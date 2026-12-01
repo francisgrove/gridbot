@@ -1,8 +1,6 @@
 /**:
   ros__parameters:
-    yaml_save_path: "ros2_ws/src/gridbot/config"
-    map_img_save_path: "ros2_ws/src/gridbot/assets/models/grid"
-    markers_print_path: "ros2_ws/src/gridbot/assets/print"
+    grids_save_path: "ros2_ws/src/gridbot/assets/grids"
     map_service_name: "generate_map"
 
     image_length: 4096
@@ -16,8 +14,8 @@
     border_padding: 200
     text_padding: 100
 
-    graph_width: 8
     graph_height: 8
+    graph_width: 8
 
     use_weights: false
 

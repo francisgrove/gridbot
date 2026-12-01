@@ -2,7 +2,7 @@ from functools import partial
 
 import rclpy
 from rclpy.node import Node
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import Twist, Vector3
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 
 import rclpy.parameter
@@ -70,6 +70,12 @@ class MotorDriver(Node):
             qos_profile=qos,
         )
 
+        self.wheel_pub = self.create_publisher(
+            msg_type=Vector3,
+            topic="wheel_values",
+            qos_profile=qos,
+        )
+
         self.handler = ParameterEventHandler(self)
 
         self.handler = self.handler.add_parameter_callback(
@@ -113,21 +119,13 @@ class MotorDriver(Node):
             min(self.vel_multiplier * self.right_wheel_mult * right_wheel_vel, 1.0),
         )
 
-        left_val = self._apply_deadband(left_val)
-        right_val = self._apply_deadband(right_val)
+        left_val = left_val
+        right_val = right_val
 
-        self.get_logger().info(
-            f"Wheel values - Left: {left_val:.4f}, Right: {right_val:.4f}"
-        )
+        self.wheel_pub.publish(Vector3(x=left_val, y=right_val))
 
         self.left_wheel.value = left_val
         self.right_wheel.value = right_val
-
-    def _apply_deadband(self, val):
-        if val == 0.0:
-            return 0.0
-        sign = 1.0 if val > 0 else -1.0
-        return sign * max(self.min_pwm, abs(val))
 
     def _setup_parameters(self):
         p = partial(gridbot.declare_param, self)

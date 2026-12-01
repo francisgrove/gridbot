@@ -19,6 +19,10 @@ def launch_setup(context):
     params = LaunchConfiguration("params").perform(context)
     graph_name = LaunchConfiguration("name").perform(context)
     overwrite = LaunchConfiguration("overwrite").perform(context)
+    draw_text = LaunchConfiguration("draw_text").perform(context).lower()
+
+    if draw_text not in ("true", "false"):
+        raise ValueError(f"Invalid draw_text '{draw_text}'. Must be true or false.")
 
     map_generator_config = os.path.join(pkg_share, "config", f"{params}.yaml")
 
@@ -28,7 +32,7 @@ def launch_setup(context):
         name="map_generator",
         namespace=pkg_name,
         output="screen",
-        parameters=[map_generator_config],
+        parameters=[map_generator_config, {"draw_text": draw_text == "true"}],
     )
 
     service_call = TimerAction(
@@ -53,20 +57,22 @@ def launch_setup(context):
 def generate_launch_description():
     params_arg = DeclareLaunchArgument(
         "params",
-        default_value="map_generator_size_params",
         description="Name of the map generator parameter file (without .yaml extension)",
     )
 
     name_arg = DeclareLaunchArgument(
         "name",
-        default_value="map_graph_8x8",
         description="Name for the generated graph (used as filename and map_name)",
     )
 
     overwrite_arg = DeclareLaunchArgument(
         "overwrite",
-        default_value="false",
         description="Overwrite map graph if it already exists",
+    )
+
+    draw_text_arg = DeclareLaunchArgument(
+        "draw_text",
+        description="Draw the edge weights on the map image (true/false)",
     )
 
     return LaunchDescription(
@@ -74,6 +80,7 @@ def generate_launch_description():
             params_arg,
             name_arg,
             overwrite_arg,
+            draw_text_arg,
             OpaqueFunction(function=launch_setup),
         ]
     )

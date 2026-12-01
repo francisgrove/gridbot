@@ -10,12 +10,13 @@ from gridbot_interfaces.srv import GenerateMap
 import gridbot.gridbot_helpers as gridbot
 
 
-import os
+import shutil
 import yaml
 import cv2
 import numpy as np
 
 from pathlib import Path
+from ament_index_python.packages import get_package_share_directory
 
 
 class MapGenerator(Node):
@@ -56,17 +57,15 @@ class MapGenerator(Node):
     # ============ PARAMS AND FIELDS ============
 
     MARKER_RAW_SIZE = 6  # assuming 4x4 markers
-    DOTS_PER_CM = 118.11 # equivalent of 300 dpi
+    DOTS_PER_CM = 118.11  # equivalent of 300 dpi
 
-
-    yaml_save_path: str
-    map_img_save_path: str
-    markers_print_path: str
+    grids_save_path: str
 
     map_name: str
 
     marker_scale: int
     text_size: int
+    draw_text: bool
     image_length: int
 
     line_color: tuple[int, int, int]
@@ -107,23 +106,15 @@ class MapGenerator(Node):
 
         overwrite: bool = request.overwrite
 
-        markers_dir = Path(self.markers_print_path, self.map_name)
+        grid_dir = Path(gridbot.grid_dir(self.grids_save_path, self.map_name))
+        markers_dir = grid_dir / gridbot.GRID_PRINT_DIR
 
-        if not overwrite:
-            if Path(self.yaml_save_path, self.map_name + ".yaml").exists():
-                response.success = False
-                response.msg = f"map graph of name '{self.map_name}' already exists in {self.yaml_save_path}/{self.map_name}.yaml. To overwrite it, set the request's 'overwrite' param to true."
-                return response
-            elif Path(self.map_img_save_path, self.map_name + ".png").exists():
-                response.success = False
-                response.msg = f"map image of name '{self.map_name}' already exists in {self.map_img_save_path}/{self.map_name}.png. To overwrite it, set the request's 'overwrite' param to true."
-                return response
-            elif markers_dir.exists() and any(markers_dir.glob("*.png")):
-                response.success = False
-                response.msg = f"Marker images already exist in {markers_dir}. To overwrite them, set the request's 'overwrite' param to true."
-                return response
+        if grid_dir.exists() and not overwrite:
+            response.success = False
+            response.msg = f"Grid '{self.map_name}' already exists in {grid_dir}. To overwrite it, set the request's 'overwrite' param to true."
+            return response
 
-        self._add_nodes()
+        self.add_nodes()
         self._remove_nodes()
         self._add_edges()
 
@@ -140,7 +131,6 @@ class MapGenerator(Node):
         marker_m_at_scale1 = marker_final_px * model_base_size / self.image_length
         sim_scale = (self.marker_desired_cm / 100.0) / marker_m_at_scale1
 
-
         yaml_contents = dict(
             graph_width=self.graph_width,
             graph_height=self.graph_height,
@@ -149,7 +139,9 @@ class MapGenerator(Node):
             graph=graph,
         )
 
-        yaml_path = str(Path(self.yaml_save_path, self.map_name + ".yaml"))
+        grid_dir.mkdir(parents=True, exist_ok=True)
+
+        yaml_path = gridbot.grid_graph_path(self.grids_save_path, self.map_name)
 
         with open(yaml_path, "w") as f:
             try:
@@ -161,13 +153,21 @@ class MapGenerator(Node):
 
         map_img, markers = self._generate_image()
 
-        map_path = str(Path(self.map_img_save_path, self.map_name + ".png"))
+        texture_name = gridbot.grid_texture_name(self.map_name)
+        map_path = str(grid_dir / texture_name)
 
         success = cv2.imwrite(map_path, map_img)
 
         if not success:
             response.success = False
             response.msg = f"Error saving map image to {map_path}."
+            return response
+
+        try:
+            self.write_grid_mesh(grid_dir, texture_name)
+        except OSError as e:
+            response.success = False
+            response.msg = f"Error saving grid mesh to {grid_dir}: {e}"
             return response
 
         if markers_dir.exists():
@@ -187,15 +187,37 @@ class MapGenerator(Node):
 
         response.success = True
         response.msg = (
-            f"Successfully created {self.map_name}'s map graph, map image and marker images. "
-            f"---------Set the scale of the grid in your world to:---------: "
-            f"<scale>{sim_scale:.4f} {sim_scale:.4f} 1</scale>"
+            f"Successfully created grid '{self.map_name}' in {grid_dir} "
+            f"(sim_scale {sim_scale:.4f}). Rebuild the package to use it in the sim."
         )
         return response
 
     # =========== HELPER METHODS ===========
 
-    def _add_nodes(self):
+    def write_grid_mesh(self, grid_dir: Path, texture_name: str):
+        """
+        Copies the template grid mesh into the grid folder, with its material pointing to this grid's texture.
+        """
+        template_dir = Path(
+            get_package_share_directory("gridbot"), "assets", "grid_template"
+        )
+
+        shutil.copyfile(
+            template_dir / gridbot.GRID_MESH_FILE, grid_dir / gridbot.GRID_MESH_FILE
+        )
+
+        material = [
+            line
+            for line in (template_dir / gridbot.GRID_MATERIAL_FILE)
+            .read_text()
+            .splitlines()
+            if not line.strip().startswith("map_Kd")
+        ]
+        material.append(f"map_Kd {texture_name}")
+
+        (grid_dir / gridbot.GRID_MATERIAL_FILE).write_text("\n".join(material) + "\n")
+
+    def add_nodes(self):
         marker_px = self.MARKER_RAW_SIZE * self.marker_scale
 
         for y in range(self.graph_height):
@@ -341,7 +363,6 @@ class MapGenerator(Node):
         scaled_width = round(width * scale)
         scaled_height = round(height * scale)
 
-
         print_marker_px = round(self.marker_desired_cm * self.DOTS_PER_CM)
 
         for node in self.node_map:
@@ -373,7 +394,6 @@ class MapGenerator(Node):
             y0 = center_y - marker_px // 2
 
             image[y0 : y0 + marker_px, x0 : x0 + marker_px] = marker
-
 
         image = cv2.resize(
             image,
@@ -411,6 +431,19 @@ class MapGenerator(Node):
             thickness=round(self.text_size * scale),
         )
 
+        if self.draw_text:
+            self._draw_weights(final_image, height, scale, x_offset, y_offset, min_x, min_y, text_scale)
+
+        self.get_logger().info(
+            f"Generated map: {self.graph_width}*{self.graph_height}, {self.removed_nodes}"
+        )
+
+        return final_image, markers
+
+    def _draw_weights(self, final_image, height, scale, x_offset, y_offset, min_x, min_y, text_scale):
+        """
+        Draws each edge's weight next to the middle of its line.
+        """
         for node_from, edges in self.node_map.items():
             for edge in edges:
 
@@ -453,12 +486,6 @@ class MapGenerator(Node):
                     False,
                 )
 
-        self.get_logger().info(
-            f"Generated map: {self.graph_width}*{self.graph_height}, {self.removed_nodes}"
-        )
-
-        return final_image, markers
-
     def _generate_graph(self) -> dict[str, dict[str, int]]:
         graph: dict[str, dict[str, int]] = {}
 
@@ -476,22 +503,17 @@ class MapGenerator(Node):
         p = partial(gridbot.declare_param, self)
 
         # Save paths
-        self.yaml_save_path = p(
-            "yaml_save_path",
-            "config/",
-            "Save path of the map yaml file. Relative to the package.",
-        )
-        self.map_img_save_path = p(
-            "map_img_save_path", "assets/", "Save path of the generated map image."
-        )
-        self.markers_print_path = p(
-            "markers_print_path",
-            "assets/",
-            "Save path of the generated marker images, useful for printing.",
+        self.grids_save_path = p(
+            "grids_save_path",
+            "assets/grids/",
+            "Directory each generated grid folder (<map_name>/: mesh, material, graph yaml, texture, print/) is saved to.",
         )
 
-        self.map_service_name = p("map_service_name", "generate_map", "Name of the service used to generate the map.")
-
+        self.map_service_name = p(
+            "map_service_name",
+            "generate_map",
+            "Name of the service used to generate the map.",
+        )
 
         # Image parameters
         self.image_length = p(
@@ -515,6 +537,11 @@ class MapGenerator(Node):
             min_value=0,
             max_value=2048,
         )
+        self.draw_text = p(
+            "draw_text",
+            True,
+            "Whether to draw the edge weights on the map image.",
+        )
 
         self.marker_desired_cm = p(
             "marker_desired_cm",
@@ -523,7 +550,6 @@ class MapGenerator(Node):
             min_value=0.0,
             max_value=100.0,
         )
-
 
         line_color = p("line_color", [255, 0, 0], "RGB color of graph lines.")
         if len(line_color) != 3:

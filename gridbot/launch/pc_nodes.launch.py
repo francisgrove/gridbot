@@ -14,6 +14,8 @@ from launch_xml.launch_description_sources import XMLLaunchDescriptionSource
 from launch_ros.actions import Node, ComposableNodeContainer
 from launch_ros.descriptions import ComposableNode
 
+import gridbot.gridbot_helpers as gridbot
+
 pkg_name = "gridbot"
 pkg_share = get_package_share_directory(pkg_name)
 
@@ -23,7 +25,7 @@ VALID_DECIMATIONS = {"1", "2", "4"}
 
 def launch_setup(context):
     graph = LaunchConfiguration("graph").perform(context)
-    graph_filepath = os.path.join(pkg_share, "config", f"{graph}.yaml")
+    graph_filepath = gridbot.grid_graph_path(gridbot.share_grids_dir(pkg_share), graph)
 
     decimation = LaunchConfiguration("decimation").perform(context)
     if decimation not in VALID_DECIMATIONS:
@@ -119,7 +121,7 @@ def generate_launch_description():
     graph_arg = DeclareLaunchArgument(
         "graph",
         default_value="map_graph_8x8",
-        description="Name of the graph config file (without .yaml extension)",
+        description="Name of the grid in assets/grids, e.g. map_graph_8x8",
     )
 
     decimation_arg = DeclareLaunchArgument(
@@ -147,6 +149,9 @@ def generate_launch_description():
         namespace=pkg_name,
         output="screen",
         parameters=[grid_processor_config],
+        remappings=[
+            ("camera/image_input", "camera/image_decompressed"),
+        ],
     )
 
     route_navigator = Node(

@@ -7,5 +7,5 @@ Ni 1.100000
 d 1.000000
 illum 2
 
-# change file name to your generated map
-map_Kd map_graph_8x8.png
+# map_Kd (the texture) is added per grid by map_generator
+map_Kd map_graph_4x3.png

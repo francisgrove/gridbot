@@ -1,12 +1,13 @@
 /**:
   ros__parameters:
-    camera_topic: "camera/image_decompressed"
+    camera_topic: "camera/image_input"
     line_offset_topic: "line_offset"
     tracked_image_topic: "camera/image_tracked/compressed"
     aruco_topic: "aruco"
     line_turning_topic: "line_turning"
 
-    line_color_hsv: [0, 250, 89]
+    # line_color_hsv: [0, 250, 89]
+    line_color_hsv: [0, 250, 250]
 
     h_low: 25
     h_high: 25

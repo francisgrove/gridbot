@@ -111,7 +111,8 @@ class RouteGenerator(Node):
             response.route = []
             return response
 
-        self.looking_dir = gridbot.ArucoDirection(request.looking_dir)
+        initial_dir = gridbot.ArucoDirection(request.looking_dir)
+        self.looking_dir = initial_dir
 
         route = []
 
@@ -142,6 +143,7 @@ class RouteGenerator(Node):
             )
             route.append(node)
 
+        self.looking_dir = initial_dir
         self._add_directions(start_node=path[0], route=route)
         self.get_logger().info(
             "Route is:\n" + ", ".join(str(node.name) for node in route)

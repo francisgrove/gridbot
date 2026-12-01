@@ -15,8 +15,11 @@ def package_files(directory):
 
 
 assets = []
-for directory in ["assets/worlds", "assets/models"]:
+for directory in ["assets/worlds", "assets/grids", "assets/grid_template"]:
     for file in package_files(directory):
+        # marker prints are only for printing, the sim doesn't need them
+        if "print" in file.split(os.sep):
+            continue
         dest = os.path.join("share", package_name, os.path.dirname(file))
         assets.append((dest, [file]))
 

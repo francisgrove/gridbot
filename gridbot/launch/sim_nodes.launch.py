@@ -6,13 +6,15 @@ from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+import gridbot.gridbot_helpers as gridbot
+
 pkg_name = "gridbot"
 pkg_share = get_package_share_directory(pkg_name)
 
 
 def launch_setup(context):
     graph = LaunchConfiguration("graph").perform(context)
-    graph_filepath = os.path.join(pkg_share, "config", f"{graph}.yaml")
+    graph_filepath = gridbot.grid_graph_path(gridbot.share_grids_dir(pkg_share), graph)
 
     route_generator_config = os.path.join(
         pkg_share,
@@ -36,14 +38,13 @@ def generate_launch_description():
 
     graph_arg = DeclareLaunchArgument(
         "graph",
-        default_value="map_graph_8x8",
-        description="Name of the graph config file (without .yaml extension)",
+        description="Name of the grid in assets/grids, e.g. map_graph_8x8",
     )
 
     grid_processor_config = os.path.join(
         pkg_share,
         "config",
-        "grid_processor_params.yaml",
+        "grid_processor_params_sim.yaml",
     )
 
     route_navigator_config = os.path.join(
@@ -59,6 +60,9 @@ def generate_launch_description():
         namespace=pkg_name,
         output="screen",
         parameters=[grid_processor_config],
+        remappings=[
+            ("camera/image_input", "camera/image_raw"),
+        ],
     )
 
     route_navigator = Node(

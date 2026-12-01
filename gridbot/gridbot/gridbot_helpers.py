@@ -1,3 +1,4 @@
+import os
 from enum import Enum, IntFlag, auto
 
 from rclpy.node import Node
@@ -29,8 +30,10 @@ class LineObservation(Enum):
     """
     Possible appearances of the line during turning of the robot.
     """
+
     NONE = 0
     CENTER = 1
+
 
 class ArucoDirection(Enum):
     """
@@ -88,6 +91,41 @@ def coords_to_node(coords: tuple) -> str:
     return f"{col}{row}"
 
 
+GRID_MESH_FILE = "grid.obj"
+GRID_MATERIAL_FILE = "grid.mtl"
+GRID_PRINT_DIR = "print"
+
+
+def share_grids_dir(pkg_share: str) -> str:
+    """
+    Get share directory of the grids folder.
+    """
+    return os.path.join(pkg_share, "assets", "grids")
+
+
+def grid_dir(grids_dir: str, grid_name: str) -> str:
+    """
+    Get share directory of the grids folder.
+    """
+    return os.path.join(grids_dir, grid_name)
+
+
+def grid_graph_path(grids_dir: str, grid_name: str) -> str:
+    """
+    Get adjacency graph of a grid.
+    """
+
+    return os.path.join(grids_dir, grid_name, f"{grid_name}.yaml")
+
+
+def grid_texture_name(grid_name: str) -> str:
+    """
+    Get texture of a grid..
+    """
+
+    return f"{grid_name}.png"
+
+
 class RouteNode:
     """
     Describes a singular node in the robot's route.
@@ -113,13 +151,7 @@ def declare_param(
     min_value=None,
     max_value=None,
 ):
-    """
-    Declare a parameter on the node and return its value.
 
-    If min_value or max_value is given, a range is attached to the descriptor
-    (FloatingPointRange for float defaults, IntegerRange for int defaults).
-    The default may also be a Parameter.Type for parameters without a default value.
-    """
     descriptor = ParameterDescriptor(description=description)
 
     if min_value is not None or max_value is not None:
@@ -150,9 +182,6 @@ def declare_param(
 
 
 def log_params(node: Node):
-    """
-    Log the names and values of all parameters declared on the node.
-    """
     names = node.list_parameters([], depth=0).names
     for parameter in node.get_parameters(list(names)):
         node.get_logger().info(f"{parameter.name}: {parameter.value}")

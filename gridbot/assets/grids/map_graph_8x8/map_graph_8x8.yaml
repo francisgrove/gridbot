@@ -4,26 +4,33 @@ graph:
     C1: 2
   A2:
     A1: 1
+    A4: 2
     B2: 1
+  A4:
+    A2: 2
+    B4: 1
   B2:
     A2: 1
     B3: 1
   B3:
     B2: 1
+    B4: 1
     C3: 1
+  B4:
+    A4: 1
+    B3: 1
+    C4: 1
   C1:
     A1: 2
     C3: 2
-    D1: 1
   C3:
     B3: 1
     C1: 2
-  D1:
-    C1: 1
-    D2: 1
-  D2:
-    D1: 1
-graph_height: 3
-graph_width: 4
+    C4: 1
+  C4:
+    B4: 1
+    C3: 1
+graph_height: 4
+graph_width: 3
 marker_scale: 10
 sim_scale: 0.4239
