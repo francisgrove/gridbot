@@ -25,7 +25,15 @@ def generate_launch_description():
         package="camera_ros",
         executable="camera_node",
         name="camera",
-        parameters=[{"orientation": 180, "width": 640, "height": 480}],
+        parameters=[{
+            "orientation": 180,
+            "width": 640,
+            "height": 480,
+            "Saturation": 2.0,
+            "ExposureValue": 1.5,
+            "Brightness": 0.2,
+            "NoiseReductionMode": 2,
+        }],
         namespace=pkg_name,
         remappings=[
             ("image_raw", "cam_image_raw"),
