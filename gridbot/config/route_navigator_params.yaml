@@ -17,7 +17,7 @@
     timer_period: 0.005
     k_p: 3.0
     k_i: 0.025
-    k_d: 0.01
+    k_d: 0.1
 
-    linear_vel: 0.10
-    angular_vel: 0.5
+    linear_vel: 0.12
+    angular_vel: 0.16

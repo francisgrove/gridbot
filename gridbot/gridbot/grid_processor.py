@@ -219,7 +219,6 @@ class GridProcessor(Node):
 
         y0, y1, x0, x1 = self._aruco_roi
 
-        # all points are kept in full-frame coordinates; only the ROI crop is processed
         gray_roi = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
         roi_offset = np.array([x0, y0], dtype=np.float32)
 

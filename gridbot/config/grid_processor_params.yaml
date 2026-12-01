@@ -19,10 +19,10 @@
     line_roi_height: 0.6
     line_roi_width: 0.2
 
-    aruco_roi_width: 0.65
+    aruco_roi_width: 1.0
     aruco_roi_height: 0.8
 
-    line_turning_min_angle: 50.0
+    line_turning_min_angle: 65.0
 
     aruco_padding: 35
     
