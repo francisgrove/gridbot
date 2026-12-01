@@ -21,4 +21,4 @@
     min_pwm: 0.3
     vel_multiplier: 0.65
 
-    invert_direction: false
+    invert_direction: true

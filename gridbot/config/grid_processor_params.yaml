@@ -7,13 +7,13 @@
     line_turning_topic: "line_turning"
 
     # line_color_hsv: [0, 250, 89]
-    line_color_hsv: [0, 250, 250]
+    line_color_hsv: [117,108,92]
 
     h_low: 25
     h_high: 25
-    s_low: 15
+    s_low: 50
     s_high: 100
-    v_low: 25
+    v_low: 100
     v_high: 100
 
     line_roi_height: 0.6
